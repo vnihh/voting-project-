@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Suara Kita: Sistem Voting</title>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script>
+tailwind.config={theme:{extend:{colors:{ink:"var(--ink)",mute:"var(--mute)",paper:"var(--paper)",card:"var(--card)",line:"var(--line)",brand:"var(--brand)",brandsoft:"var(--brandsoft)",onbrand:"var(--onbrand)",ok:"var(--ok)",oksoft:"var(--oksoft)",bad:"var(--bad)"}}}}
+</script>
+<style>
+:root{--ink:#16213e;--mute:#5b6478;--paper:#f4f6fb;--card:#fff;--line:#dde2ee;--brand:#3b4cca;--brandsoft:#e6e9fb;--onbrand:#fff;--ok:#117a55;--oksoft:#dff4ea;--bad:#c23a46;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--ink:#e8ebf7;--mute:#9aa3bb;--paper:#0f1426;--card:#181f38;--line:#2a3354;--brand:#8c9bff;--brandsoft:#232b55;--onbrand:#0f1426;--ok:#4fd1a1;--oksoft:#12362b;--bad:#ff8590;color-scheme:dark}}
+:root[data-theme="dark"]{--ink:#e8ebf7;--mute:#9aa3bb;--paper:#0f1426;--card:#181f38;--line:#2a3354;--brand:#8c9bff;--brandsoft:#232b55;--onbrand:#0f1426;--ok:#4fd1a1;--oksoft:#12362b;--bad:#ff8590;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{background:var(--paper);color:var(--ink);font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getDatabase,ref,onValue,push,set,remove} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+const {useState,useEffect}=React;
+const h=htm.bind(React.createElement);
+
+/* ===== PENGATURAN: ganti di sini ===== */
+const firebaseConfig={
+ apiKey:"AIzaSyDpwnzNwrkbHWNQD4dQGUaZCdf3shK-7XA",
+ authDomain:"suara-kita-e9d75.firebaseapp.com",
+ databaseURL:"https://suara-kita-e9d75-default-rtdb.asia-southeast1.firebasedatabase.app",
+ projectId:"suara-kita-e9d75",
+ storageBucket:"suara-kita-e9d75.firebasestorage.app",
+ messagingSenderId:"596447875457",
+ appId:"1:596447875457:web:167b9e0f975ba129e31880"
+};
+const fbApp=initializeApp(firebaseConfig);
+const db=getDatabase(fbApp);
+const auth=getAuth(fbApp);
+const APP_NAME="Suara Kita";
+/* ===================================== */
+
+const K={cats:"sk.cats",tally:"sk.tally",done:"sk.done",auth:"sk.auth"};
+const uid=()=>Math.random().toString(36).slice(2,9);
+const load=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const inp="w-full rounded-xl border border-line bg-card px-3.5 py-3 text-base outline-none focus:border-brand";
+
+const arr=x=>(Array.isArray(x)?x:Object.values(x||{})).filter(Boolean);
+const normCats=v=>arr(v).map(c=>({...c,desc:c.desc||"",epoch:c.epoch||0,options:arr(c.options)}));
+const saveCats=a=>set(ref(db,"categories"),a);
+const tallyOf=(c,votes)=>{const t={};Object.values(votes[c.id]||{}).forEach(o=>{t[o]=(t[o]||0)+1});return t};
+
+/* Store: kategori dibaca semua orang; suara hanya dibaca saat admin login. */
+function useStore(user){
+ const [cats,setCats]=useState(null);
+ const [votes,setVotes]=useState({});
+ const [done,setDone]=useState(()=>load(K.done,{}));
+ const [err,setErr]=useState("");
+ useEffect(()=>onValue(ref(db,"categories"),sn=>setCats(normCats(sn.val())),()=>setErr("Gagal memuat data. Periksa koneksi internet.")),[]);
+ useEffect(()=>{
+  if(!user){setVotes({});return}
+  return onValue(ref(db,"votes"),sn=>setVotes(sn.val()||{}),()=>setErr("Akun ini tidak punya izin membaca suara. Periksa UID admin di Rules."));
+ },[user]);
+ const markDone=c=>{const d={...done,[c.id]:c.epoch};setDone(d);save(K.done,d)};
+ return {cats:cats||[],loading:cats===null,votes,done,err,markDone};
+}
+
+const Btn=({kind="g",className="",...p})=>h`<button type="button" ...${p} className=${`rounded-xl px-4 py-3 font-bold transition-colors disabled:opacity-40 ${{p:"bg-brand text-onbrand",g:"border border-line bg-card",d:"bg-bad text-onbrand",o:"border border-bad text-bad"}[kind]} ${className}`}/>`;
+
+const Switch=({on,set,label})=>h`<button type="button" role="switch" aria-checked=${on} aria-label=${label} onClick=${()=>set(!on)} className=${`relative h-7 w-12 shrink-0 rounded-full transition-colors ${on?"bg-ok":"bg-mute"}`}><span className=${`absolute top-1 h-5 w-5 rounded-full bg-card shadow transition-all ${on?"left-6":"left-1"}`}/></button>`;
+
+const Confirm=({title,body,ok,no="Batal",kind="d",onOk,onNo})=>h`
+<div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 sm:items-center" style=${{paddingBottom:"calc(1rem + env(safe-area-inset-bottom,0px))"}} onClick=${onNo}>
+ <div role="dialog" aria-modal="true" className="w-full max-w-sm rounded-2xl bg-card p-5 shadow-xl" onClick=${e=>e.stopPropagation()}>
+  <h3 className="text-lg font-extrabold">${title}</h3>
+  <p className="mt-2 text-mute">${body}</p>
+  <div className="mt-5 flex gap-3"><${Btn} className="flex-1" onClick=${onNo}>${no}<//><${Btn} kind=${kind} className="flex-1" onClick=${onOk}>${ok}<//></div>
+ </div>
+</div>`;
+
+/* ===== Tampilan pemilih ===== */
+function Ballot({cat,voted,onVote}){
+ const [pick,setPick]=useState(null);
+ const [ask,setAsk]=useState(false);
+ const [busy,setBusy]=useState(false);
+ const [bad,setBad]=useState(false);
+ const sel=cat.options.find(o=>o.id===pick);
+ return h`<section className="rounded-2xl border border-line bg-card p-5">
+  <h2 className="text-xl font-extrabold">${cat.title}</h2>
+  ${cat.desc&&h`<p className="mt-1 text-mute">${cat.desc}</p>`}
+  ${voted?h`<div role="status" className="mt-4 flex items-start gap-3 rounded-xl bg-oksoft p-4 text-ok">
+    <svg viewBox="0 0 24 24" className="h-6 w-6 shrink-0" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+    <p className="font-bold">Terima kasih, suara Anda telah direkam.</p></div>`
+  :h`<div role="radiogroup" aria-label=${cat.title} className="mt-4 space-y-2">
+    ${cat.options.map(o=>h`<button key=${o.id} type="button" role="radio" aria-checked=${pick===o.id} onClick=${()=>setPick(o.id)} className=${`flex min-h-[3.5rem] w-full items-center gap-3 rounded-xl border-2 px-4 text-left font-semibold transition-colors ${pick===o.id?"border-brand bg-brandsoft":"border-line"}`}>
+      <span className=${`grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 ${pick===o.id?"border-brand bg-brand":"border-mute"}`}>${pick===o.id&&h`<span className="h-2 w-2 rounded-full bg-onbrand"/>`}</span>${o.name}</button>`)}
+   </div>
+   <${Btn} kind="p" className="mt-4 w-full" disabled=${!pick||busy} onClick=${()=>setAsk(true)}>${busy?"Mengirim…":"Kirim Suara"}<//>
+   ${bad?h`<p role="alert" className="mt-2 text-sm font-semibold text-bad">Suara belum terkirim. Periksa koneksi lalu coba lagi.</p>`:null}`}
+  ${ask&&h`<${Confirm} title="Kirim suara Anda?" body=${`Pilihan Anda: ${sel?sel.name:""}. Suara yang sudah dikirim tidak bisa diubah.`} ok="Ya, kirim suara" no="Periksa lagi" kind="p" onOk=${()=>{setAsk(false);setBusy(true);setBad(false);onVote(pick).catch(()=>setBad(true)).finally(()=>setBusy(false))}} onNo=${()=>setAsk(false)}/>`}
+ </section>`;
+}
+
+function Voter({s,vote,toAdmin}){
+ const act=s.cats.filter(c=>c.active&&c.options.length>1);
+ return h`<main className="mx-auto max-w-xl px-4 pb-10 pt-8">
+  <header className="mb-6"><h1 className="text-3xl font-extrabold tracking-tight">${APP_NAME}</h1>
+   <p className="mt-1 text-mute">Pilih satu opsi di setiap kategori, lalu kirim suara Anda.</p></header>
+  <div className="space-y-4">${act.length?act.map(c=>h`<${Ballot} key=${c.id+"-"+c.epoch} cat=${c} voted=${s.done[c.id]===c.epoch} onVote=${o=>vote(c,o)}/>`)
+   :h`<p className="rounded-2xl border border-dashed border-line p-6 text-center text-mute">${s.loading?"Memuat data…":"Belum ada kategori voting yang aktif. Silakan cek lagi nanti."}</p>`}</div>
+  <footer className="mt-10 text-center"><button className="text-sm text-mute underline" onClick=${toAdmin}>Masuk admin</button></footer>
+ </main>`;
+}
+
+/* ===== Admin ===== */
+function Login({back}){
+ const [em,setEm]=useState("");
+ const [pw,setPw]=useState("");
+ const [err,setErr]=useState(false);
+ const [busy,setBusy]=useState(false);
+ const go=e=>{e.preventDefault();setBusy(true);setErr(false);signInWithEmailAndPassword(auth,em.trim(),pw).catch(()=>setErr(true)).finally(()=>setBusy(false))};
+ return h`<main className="mx-auto max-w-sm px-4 pt-16">
+  <form onSubmit=${go} className="rounded-2xl border border-line bg-card p-5">
+   <h1 className="text-2xl font-extrabold">Masuk admin</h1>
+   <p className="mt-1 text-mute">Hanya admin yang dapat melihat hasil dan mengelola voting.</p>
+   <label htmlFor="em" className="mt-4 block text-sm font-bold">Email</label>
+   <input id="em" type="email" autoFocus autoComplete="username" value=${em} onChange=${e=>setEm(e.target.value)} className=${inp+" mt-1"}/>
+   <label htmlFor="pw" className="mt-3 block text-sm font-bold">Password</label>
+   <input id="pw" type="password" autoComplete="current-password" value=${pw} onChange=${e=>setPw(e.target.value)} className=${inp+" mt-1"}/>
+   ${err&&h`<p role="alert" className="mt-2 text-sm font-semibold text-bad">Email atau password salah. Coba lagi.</p>`}
+   <${Btn} kind="p" type="submit" disabled=${busy} className="mt-4 w-full">${busy?"Memeriksa…":"Masuk"}<//>
+  </form>
+  <button className="mx-auto mt-4 block text-sm text-mute underline" onClick=${back}>Kembali ke halaman voting</button>
+ </main>`;
+}
+
+function Results({s,ask,reset}){
+ if(!s.cats.length)return h`<p className="rounded-2xl border border-dashed border-line p-6 text-center text-mute">Belum ada kategori. Tambahkan di tab Kategori.</p>`;
+ return h`<div className="space-y-4">${s.cats.map(c=>{
+  const t=tallyOf(c,s.votes);
+  const tot=c.options.reduce((a,o)=>a+(t[o.id]||0),0);
+  const max=Math.max(0,...c.options.map(o=>t[o.id]||0));
+  return h`<section key=${c.id} className="rounded-2xl border border-line bg-card p-5">
+   <div className="flex items-start justify-between gap-3">
+    <div><h2 className="text-lg font-extrabold">${c.title}</h2><p className="text-sm text-mute">Total ${tot} suara</p></div>
+    <div className="flex items-center gap-3">
+     <span className=${`rounded-full px-2.5 py-0.5 text-xs font-bold ${c.active?"bg-oksoft text-ok":"bg-line text-mute"}`}>${c.active?"Aktif":"Nonaktif"}</span>
+     <button className="text-sm font-bold text-bad underline" onClick=${()=>ask({title:`Reset suara “${c.title}”?`,body:"Suara kategori ini dihapus dan pemilih bisa memilih lagi.",ok:"Reset suara",fn:()=>reset([c.id])})}>Reset</button>
+    </div>
+   </div>
+   <ul className="mt-4 space-y-3">${c.options.map(o=>{
+    const n=t[o.id]||0,p=tot?n/tot*100:0;
+    return h`<li key=${o.id}>
+     <div className="flex justify-between gap-3 text-sm"><span className="font-semibold">${o.name}</span><span className="tabular-nums text-mute">${n} suara (${Math.round(p)}%)</span></div>
+     <div className="mt-1 h-3 overflow-hidden rounded-full bg-brandsoft"><div className=${`h-full rounded-full bg-brand transition-all ${n&&n===max?"":"opacity-50"}`} style=${{width:p+"%"}}/></div>
+    </li>`})}</ul>
+  </section>`})}
+  <${Btn} kind="o" className="w-full" onClick=${()=>ask({title:"Reset semua suara?",body:"Seluruh hasil voting dihapus dan semua pemilih bisa memilih lagi. Tindakan ini tidak bisa dibatalkan.",ok:"Reset semua suara",fn:()=>reset(s.cats.map(c=>c.id))})}>Reset semua suara<//>
+ </div>`;
+}
+
+function CatEditor({c,set,del,delOpt,ask}){
+ const [nm,setNm]=useState("");
+ const [ti,setTi]=useState(c.title);
+ const [de,setDe]=useState(c.desc);
+ const S=p=>set({...c,title:ti,desc:de,...p});
+ const add=()=>{const v=nm.trim();if(!v)return;S({options:[...c.options,{id:uid(),name:v}]});setNm("")};
+ return h`<section className="rounded-2xl border border-line bg-card p-5">
+  <div className="flex items-center justify-between gap-3"><span className="font-bold">${c.active?"Aktif":"Nonaktif"}</span><${Switch} on=${c.active} set=${v=>S({active:v})} label=${"Aktifkan "+c.title}/></div>
+  <label className="mt-3 block text-sm font-bold">Judul<input className=${inp+" mt-1 font-semibold"} value=${ti} onChange=${e=>setTi(e.target.value)} onBlur=${()=>ti!==c.title&&S({})}/></label>
+  <label className="mt-3 block text-sm font-bold">Deskripsi singkat<textarea rows="2" className=${inp+" mt-1 font-normal"} value=${de} onChange=${e=>setDe(e.target.value)} onBlur=${()=>de!==c.desc&&S({})}/></label>
+  <p className="mt-4 text-sm font-bold">Opsi atau kandidat</p>
+  <ul className="mt-2 space-y-2">${c.options.map(o=>h`<li key=${o.id} className="flex items-center justify-between gap-3 rounded-xl bg-paper px-3.5 py-2.5"><span>${o.name}</span>
+   <button className="text-sm font-bold text-bad" onClick=${()=>ask({title:`Hapus opsi “${o.name}”?`,body:"Suara untuk opsi ini ikut terhapus.",ok:"Hapus opsi",fn:()=>delOpt(c,o)})}>Hapus</button></li>`)}</ul>
+  ${c.options.length<2&&h`<p className="mt-2 text-sm text-mute">Perlu minimal 2 opsi agar tampil di halaman pemilih.</p>`}
+  <div className="mt-3 flex gap-2"><input className=${inp} placeholder="Nama opsi baru" value=${nm} onChange=${e=>setNm(e.target.value)} onKeyDown=${e=>e.key==="Enter"&&add()}/><${Btn} kind="p" onClick=${add}>Tambah<//></div>
+  <${Btn} kind="o" className="mt-5 w-full" onClick=${()=>ask({title:`Hapus kategori “${c.title}”?`,body:"Kategori, semua opsi, dan suaranya dihapus permanen.",ok:"Hapus kategori",fn:()=>del(c)})}>Hapus kategori<//>
+ </section>`;
+}
+
+function Admin({s,logout,toVote}){
+ const [tab,setTab]=useState("hasil");
+ const [cf,setCf]=useState(null);
+ const setCat=n=>saveCats(s.cats.map(c=>c.id===n.id?n:c));
+ const addCat=()=>saveCats([{id:uid(),title:"Kategori baru",desc:"",active:false,epoch:0,options:[]},...s.cats]);
+ const delCat=c=>{saveCats(s.cats.filter(x=>x.id!==c.id));remove(ref(db,"votes/"+c.id))};
+ const delOpt=(c,o)=>setCat({...c,options:c.options.filter(x=>x.id!==o.id)});
+ /* epoch+1 membuat status "sudah memilih" di semua perangkat kedaluwarsa */
+ const reset=ids=>{ids.forEach(i=>remove(ref(db,"votes/"+i)));saveCats(s.cats.map(c=>ids.includes(c.id)?{...c,epoch:c.epoch+1}:c))};
+ return h`<main className="mx-auto max-w-3xl px-4 pb-12 pt-6">
+  <header className="flex flex-wrap items-center justify-between gap-3">
+   <h1 className="text-2xl font-extrabold">Dashboard admin</h1>
+   <div className="flex gap-2"><${Btn} className="!py-2 text-sm" onClick=${toVote}>Halaman voting<//><${Btn} className="!py-2 text-sm" onClick=${logout}>Logout<//></div>
+  </header>
+  <div role="tablist" className="mt-5 grid grid-cols-2 gap-1 rounded-xl bg-brandsoft p-1">
+   ${[["hasil","Hasil suara"],["kategori","Kategori"]].map(([k,l])=>h`<button key=${k} role="tab" aria-selected=${tab===k} onClick=${()=>setTab(k)} className=${`rounded-lg py-2.5 font-bold transition-colors ${tab===k?"bg-card text-brand shadow-sm":"text-mute"}`}>${l}</button>`)}
+  </div>
+  <div className="mt-4">${tab==="hasil"
+   ?h`<${Results} s=${s} ask=${setCf} reset=${reset}/>`
+   :h`<div className="space-y-4"><${Btn} kind="p" className="w-full" onClick=${addCat}>Tambah kategori<//>
+     ${s.cats.map(c=>h`<${CatEditor} key=${c.id} c=${c} set=${setCat} del=${delCat} delOpt=${delOpt} ask=${setCf}/>`)}</div>`}</div>
+  ${cf&&h`<${Confirm} title=${cf.title} body=${cf.body} ok=${cf.ok} onOk=${()=>{cf.fn();setCf(null)}} onNo=${()=>setCf(null)}/>`}
+ </main>`;
+}
+
+function App(){
+ const [user,setUser]=useState(undefined);
+ useEffect(()=>onAuthStateChanged(auth,u=>setUser(u||null)),[]);
+ const s=useStore(user);
+ const [view,setView]=useState("vote");
+ const vote=async(c,o)=>{await push(ref(db,"votes/"+c.id),o);s.markDone(c)};
+ let page;
+ if(view==="admin"&&user===undefined)page=h`<p className="p-10 text-center text-mute">Memuat…</p>`;
+ else if(view==="admin")page=user?h`<${Admin} s=${s} toVote=${()=>setView("vote")} logout=${()=>{signOut(auth);setView("vote")}}/>`:h`<${Login} back=${()=>setView("vote")}/>`;
+ else page=h`<${Voter} s=${s} vote=${vote} toAdmin=${()=>setView("admin")}/>`;
+ return h`<${React.Fragment}>${s.err&&h`<p role="alert" className="px-4 pt-4 text-center text-sm font-semibold text-bad">${s.err}</p>`}${page}<//>`;
+}
+ReactDOM.createRoot(document.getElementById("root")).render(h`<${App}/>`);
+</script>
+</body>
+</html>
